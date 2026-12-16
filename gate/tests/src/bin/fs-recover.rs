@@ -75,5 +75,21 @@ pub extern "C" fn _start(_arg: u64) -> ! {
         print("FAIL gate.fs.recover.verify\n");
     }
 
+    let mut all_ok = true;
+    let mut i = 0u32;
+    while i < 46 {
+        let name = [b'f', b'0' + (i / 10) as u8, b'0' + (i % 10) as u8];
+        if fs_write(BLK, &name, b"x") != 0 {
+            all_ok = false;
+            break;
+        }
+        i += 1;
+    }
+    if all_ok && fs_write(BLK, b"full", b"x") == ERR_NO_SPACE {
+        print("PASS gate.fs.recover.full\n");
+    } else {
+        print("FAIL gate.fs.recover.full\n");
+    }
+
     exit(0);
 }

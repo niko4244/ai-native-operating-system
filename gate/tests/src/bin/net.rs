@@ -70,6 +70,24 @@ pub extern "C" fn _start(_arg: u64) -> ! {
             Ok(n) => {
                 if n == FRAME_LEN && eq(&out[..n], &frame) {
                     print("PASS gate.net.roundtrip\n");
+                    let mut extra = [0u8; 64];
+                    match net_rx(NET1, &mut extra) {
+                        Err(ERR_WOULD_BLOCK) => print("PASS gate.net.empty\n"),
+                        _ => print("FAIL gate.net.empty\n"),
+                    }
+                    let mut mac = [0u8; 6];
+                    if net_mac(NET0, &mut mac) == 0
+                        && (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) != 0
+                    {
+                        print("PASS gate.net.mac\n");
+                    } else {
+                        print("FAIL gate.net.mac\n");
+                    }
+                    if restrict(NET0, 0) == 0 && net_tx(NET0, &frame) == ERR_DENIED {
+                        print("PASS gate.net.deny\n");
+                    } else {
+                        print("FAIL gate.net.deny\n");
+                    }
                 } else {
                     print("FAIL gate.net.roundtrip\n");
                 }

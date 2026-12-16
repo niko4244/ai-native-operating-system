@@ -20,7 +20,7 @@ KERNEL_FLAGS="-C link-arg=-T$ROOT/arch/kernel.ld -C relocation-model=static -C c
 
 echo "[1/5] building user programs"
 RUSTFLAGS="$USER_FLAGS" cargo build --release --offline --target "$TARGET" -p user -p gate-tests
-for name in init isolation isolation-peer ipc ipc-peer cap cap-peer fs fs-stress fs-recover net; do
+for name in init isolation isolation-peer ipc ipc-peer cap cap-peer fs fs-stress fs-recover net api api-peer; do
   elf="$ROOT/target/$TARGET/release/$name"
   [ -f "$elf" ] || { echo "missing binary: $elf" >&2; exit 1; }
   objcopy -O binary "$elf" "$PROG/$name.bin"

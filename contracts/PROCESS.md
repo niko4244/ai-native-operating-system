@@ -53,11 +53,12 @@ pub trait MemoryApi {
    (contract 4).
 4. No physical address and no raw pointer crosses a domain boundary.
 5. New memory is zeroed before a domain can read it.
-6. `spawn` requires a Loader handle with the Spawn right. It accepts up to
-   three cap handles. Each cap is copied to the child in order as child
-   handles 1, 2, 3. Wave 2 gate-run passes Console always; `fs`,
-   `fs-stress` and `fs-recover` also get the BlockDevice.
-   `net` gets the two NetDevice handles. This matches contract 4.
+6. `spawn` requires a Loader handle with the Spawn right. It accepts a
+   cap handle list (`spawn_caps`), or up to three caps through `spawn3`.
+   Each non-zero cap is copied to the child in order as child handles
+   1, 2, 3 and so on. Wave 2 gate-run passes Console always; `fs`,
+   `fs-stress` and `fs-recover` also get the BlockDevice. `net` gets
+   the two NetDevice handles. This matches contract 4.
 7. `wait` returns the exit status. A killed domain reports a fault status.
 8. The kernel starts only `init`. Init gets: a Console handle (handle 1,
    Write right) and a Loader handle (handle 2, Spawn right). Wave 2 adds:
@@ -82,16 +83,21 @@ Wave 1 gate checks:
   memory.
 
 Wave 2 gate checks:
+- `gate-run api`: gets Console and a gate Loader. Tests `rights()`,
+  `close`, `MemoryApi` `alloc`/`map`/`unmap`, channel capacity,
+  `try_send`, handle attachment, error codes, `spawn_caps` and `kill`.
 - `gate-run fs`: gets Console and BlockDevice. Tests `fs_format`,
   `fs_mount`, `fs_write`, `fs_read`, `fs_snapshot`, `fs_read_snapshot`,
   `fs_stat`, `fs_verify` and `blk_write`; checks write, copy-on-write,
-  snapshot and checksum detection.
+  snapshot, checksum detection, repair, snapshot after corruption, bad
+  name, bad data, bad snapshot id, and denied BlockDevice access.
 - `gate-run fs-stress`: gets Console and BlockDevice. Writes a counter
   file in a loop after the `gate.stress.ready` marker. The gate kills
   QEMU during the writes.
 - `gate-run net`: gets Console and two NetDevice handles. Sends one raw
   Ethernet frame on device 0 and receives it on device 1 through a QEMU
-  hub.
+  hub. Checks empty queue, MAC query and denied right use.
 - `gate-run fs-recover`: gets Console and BlockDevice on the same disk
   after the forced stop. Mounts the file system, reads `file` and
-  `stress`, runs `fs_verify`, and exits with code 0.
+  `stress`, runs `fs_verify`, fills the directory and checks `NoSpace`,
+  then exits with code 0.

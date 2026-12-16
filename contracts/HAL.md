@@ -73,6 +73,8 @@ folder.
    Workspace note: with no separate `hal/` folder, port I/O and `unsafe`
    code live in `kernel/src/hw.rs`, `kernel/src/mem.rs`,
    `kernel/src/virtio.rs`, `kernel/src/asm.rs` and `kernel/src/proc.rs`.
+   This layout and the `// SAFETY:` comment rule are blocked on a user
+   decision; see `PLAN.md`.
 5. The HAL does not depend on kernel code. Dependencies point one way:
    kernel -> HAL.
 

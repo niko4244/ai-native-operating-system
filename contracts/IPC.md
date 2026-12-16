@@ -59,13 +59,17 @@ pub trait IpcApi {
 3. The kernel checks the header before delivery: `version == 1`,
    `flags == 0`, `length <= 4096`. A bad message is refused with
    `InvalidMessage` and is not delivered.
+   Wave 1/2 status: the syscall takes `kind` and payload bytes separately
+   and enforces `length <= 4096`. The 8-byte header check is not
+   implemented yet; see `PLAN.md` for the user/verifier blocker.
 4. The `kind` field is not checked by the kernel. The receiver checks it.
 5. The parser is bounds checked. Any byte pattern is either valid or a
    clean error. The parser must never panic. Fuzzing runs in wave 7.
 6. A message carries data or handles, never raw addresses.
 7. `attached` carries a handle only when the sender holds the Grant
    right on it (contract 4). The receiver gets only the rights the
-   sender held.
+   sender held. Wave 2 implements this through `send_attach` and
+   `recv_attach`.
 8. `close` wakes any blocked peer. A blocked `recv` returns `Closed`
    when the queue is empty and the peer is closed.
 

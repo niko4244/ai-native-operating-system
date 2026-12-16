@@ -39,6 +39,8 @@ const H_SEND: u8 = 3;
 const H_RECV: u8 = 4;
 const H_BLOCK: u8 = 5;
 const H_NET: u8 = 6;
+const H_MEM: u8 = 7;
+const MAX_REGIONS: usize = 32;
 
 const R_WRITE: u32 = 1;
 const R_SPAWN: u32 = 2;
@@ -74,12 +76,24 @@ struct Msg {
     kind: u8,
     len: u32,
     data: [u8; MAX_PAYLOAD],
+    attach_present: bool,
+    attach_kind: u8,
+    attach_gate_only: bool,
+    attach_rights: u32,
+    attach_obj: u64,
+    attach_parent: u64,
 }
 
 const EMPTY_MSG: Msg = Msg {
     kind: 0,
     len: 0,
     data: [0; MAX_PAYLOAD],
+    attach_present: false,
+    attach_kind: 0,
+    attach_gate_only: false,
+    attach_rights: 0,
+    attach_obj: 0,
+    attach_parent: 0,
 };
 
 #[derive(Clone, Copy)]
@@ -88,6 +102,7 @@ struct Channel {
     head: usize,
     tail: usize,
     count: usize,
+    cap: usize,
     sender_closed: bool,
     receiver_closed: bool,
     sender_waiter: usize,   // 0 = none, else domain id + 1
@@ -100,6 +115,7 @@ const EMPTY_CHANNEL: Channel = Channel {
     head: 0,
     tail: 0,
     count: 0,
+    cap: 0,
     sender_closed: false,
     receiver_closed: false,
     sender_waiter: 0,
@@ -120,6 +136,19 @@ const EMPTY_ENDPOINT: EndpointObj = EndpointObj {
     send_side: false,
     channel: 0,
     refs: 0,
+};
+
+#[derive(Clone, Copy)]
+struct Region {
+    used: bool,
+    base: u64,
+    pages: u64,
+}
+
+const EMPTY_REGION: Region = Region {
+    used: false,
+    base: 0,
+    pages: 0,
 };
 
 #[derive(Clone, Copy)]
@@ -153,6 +182,7 @@ static mut DOMAINS: [Domain; MAX_DOMAINS] = [EMPTY_DOMAIN; MAX_DOMAINS];
 static mut CURRENT: usize = 0;
 static mut CHANNELS: [Channel; MAX_CHANNELS] = [EMPTY_CHANNEL; MAX_CHANNELS];
 static mut ENDPOINTS: [EndpointObj; MAX_ENDPOINTS] = [EMPTY_ENDPOINT; MAX_ENDPOINTS];
+static mut REGIONS: [Region; MAX_REGIONS] = [EMPTY_REGION; MAX_REGIONS];
 static mut TICKS: u64 = 0;
 static mut BOUNCE: [u8; 4096] = [0; 4096];
 static mut NET_BOUNCE: [u8; 2048] = [0; 2048];
@@ -335,6 +365,7 @@ fn kind_name(kind: u8) -> &'static str {
         H_RECV => "ChannelRecv",
         H_BLOCK => "BlockDevice",
         H_NET => "NetDevice",
+        H_MEM => "MemoryRegion",
         _ => "Unknown",
     }
 }
@@ -373,7 +404,14 @@ unsafe fn lookup(
 ) -> Result<usize, i64> {
     let idx = lookup_raw(dom, h).ok_or(ERR_BAD_HANDLE)?;
     let e = &DOMAINS[dom].handles[idx];
-    if e.kind != kind || (e.rights & rights) != rights {
+    if e.kind != kind {
+        log_deny(dom, right_name, e.kind, call);
+        if (e.rights & rights) != rights {
+            return Err(ERR_DENIED);
+        }
+        return Err(ERR_WRONG_OBJECT);
+    }
+    if (e.rights & rights) != rights {
         log_deny(dom, right_name, e.kind, call);
         return Err(ERR_DENIED);
     }
@@ -518,13 +556,11 @@ unsafe fn sys_exit(code: i64) -> ! {
     finish_current(code)
 }
 
-unsafe fn sys_spawn(
+unsafe fn do_spawn(
     name_ptr: u64,
     name_len: u64,
     arg: u64,
-    cap0: u64,
-    cap1: u64,
-    cap2: u64,
+    caps: &[u64],
 ) -> i64 {
     let cur = CURRENT;
 
@@ -556,34 +592,83 @@ unsafe fn sys_spawn(
         Some(i) => i,
         None => return ERR_NOT_FOUND,
     };
-    if cap0 != 0 && lookup_raw(cur, cap0).is_none() {
-        return ERR_BAD_HANDLE;
-    }
-    if cap1 != 0 && lookup_raw(cur, cap1).is_none() {
-        return ERR_BAD_HANDLE;
-    }
-    if cap2 != 0 && lookup_raw(cur, cap2).is_none() {
-        return ERR_BAD_HANDLE;
+    for &h in caps {
+        if h != 0 && lookup_raw(cur, h).is_none() {
+            return ERR_BAD_HANDLE;
+        }
     }
 
     let id = match load_domain(image, arg, cur + 1) {
         Some(i) => i,
         None => return ERR_NO_MEM,
     };
-    if cap0 != 0 {
-        handle_copy(cur, cap0, id);
-    }
-    if cap1 != 0 {
-        handle_copy(cur, cap1, id);
-    }
-    if cap2 != 0 {
-        handle_copy(cur, cap2, id);
+    for &h in caps {
+        if h != 0 && handle_copy(cur, h, id).is_none() {
+            return ERR_NO_MEM;
+        }
     }
     // Gate test drivers get one gate-scoped Loader handle. Leaf peers do not.
     if name.starts_with(b"/gate/") {
         add_handle(id, H_LOADER, R_SPAWN, true, 0, 0);
     }
     id as i64
+}
+
+unsafe fn sys_spawn(
+    name_ptr: u64,
+    name_len: u64,
+    arg: u64,
+    cap0: u64,
+    cap1: u64,
+    cap2: u64,
+) -> i64 {
+    let caps = [cap0, cap1, cap2];
+    do_spawn(name_ptr, name_len, arg, &caps)
+}
+
+unsafe fn sys_spawn_caps(
+    name_ptr: u64,
+    name_len: u64,
+    arg: u64,
+    caps_ptr: u64,
+    cap_count: u64,
+) -> i64 {
+    if cap_count > MAX_HANDLES as u64 {
+        return ERR_INVALID;
+    }
+    if cap_count > 0 && !user_range_ok(CURRENT, caps_ptr, cap_count * 8) {
+        return ERR_INVALID;
+    }
+    let mut caps = [0u64; MAX_HANDLES];
+    let mut i = 0usize;
+    while i < cap_count as usize {
+        let h = ptr::read_unaligned((caps_ptr as *const u64).add(i));
+        if lookup_raw(CURRENT, h).is_none() {
+            return ERR_BAD_HANDLE;
+        }
+        caps[i] = h;
+        i += 1;
+    }
+    do_spawn(name_ptr, name_len, arg, &caps[..cap_count as usize])
+}
+
+unsafe fn sys_kill(id: u64) -> i64 {
+    let cur = CURRENT;
+    let target = id as usize;
+    if target >= MAX_DOMAINS || !DOMAINS[target].used {
+        return ERR_NO_SUCH_DOMAIN;
+    }
+    if DOMAINS[target].parent != cur + 1 {
+        return ERR_DENIED;
+    }
+    if DOMAINS[target].state == ST_ZOMBIE {
+        return 0;
+    }
+    close_handles(target);
+    DOMAINS[target].exit_code = EXIT_FAULT;
+    DOMAINS[target].state = ST_ZOMBIE;
+    wake(cur);
+    0
 }
 
 unsafe fn sys_wait(child: u64) -> i64 {
@@ -603,8 +688,12 @@ unsafe fn sys_wait(child: u64) -> i64 {
     }
 }
 
-unsafe fn sys_channel_create() -> (i64, u64) {
+unsafe fn sys_channel_create(capacity: u64) -> (i64, u64) {
     let cur = CURRENT;
+    if capacity > CHANNEL_CAP as u64 {
+        return (ERR_INVALID, 0);
+    }
+    let cap = if capacity == 0 { CHANNEL_CAP } else { capacity as usize };
     let mut ch = None;
     for i in 0..MAX_CHANNELS {
         if !CHANNELS[i].used {
@@ -634,6 +723,7 @@ unsafe fn sys_channel_create() -> (i64, u64) {
     };
     CHANNELS[ci] = EMPTY_CHANNEL;
     CHANNELS[ci].used = true;
+    CHANNELS[ci].cap = cap;
     ENDPOINTS[e1] = EndpointObj {
         used: true,
         send_side: true,
@@ -662,7 +752,7 @@ unsafe fn wake_sender(ci: usize) {
     }
 }
 
-unsafe fn sys_send(handle: u64, kind: u8, ptr: u64, len: u64) -> i64 {
+unsafe fn sys_send(handle: u64, kind: u8, ptr: u64, len: u64, attach: u64, blocking: bool) -> i64 {
     let cur = CURRENT;
     let hi = match lookup(cur, handle, H_SEND, R_SEND, "send", "send") {
         Ok(i) => i,
@@ -678,11 +768,34 @@ unsafe fn sys_send(handle: u64, kind: u8, ptr: u64, len: u64) -> i64 {
         return ERR_INVALID;
     }
 
+    let mut attach_kind = 0u8;
+    let mut attach_gate_only = false;
+    let mut attach_rights = 0u32;
+    let mut attach_obj = 0u64;
+    let mut attach_parent = 0u64;
+    if attach != 0 {
+        let ai = match lookup_raw(cur, attach) {
+            Some(i) => i,
+            None => return ERR_BAD_HANDLE,
+        };
+        let ae = DOMAINS[cur].handles[ai];
+        if (ae.rights & R_GRANT) == 0 {
+            log_deny(cur, "grant", ae.kind, "send");
+            return ERR_DENIED;
+        }
+        attach_kind = ae.kind;
+        attach_gate_only = ae.gate_only;
+        attach_rights = ae.rights;
+        attach_obj = ae.obj;
+        attach_parent = encode_parent(cur, ai, ae.gen);
+    }
+
+    let cap = CHANNELS[ci].cap;
     loop {
         if CHANNELS[ci].receiver_closed {
             return ERR_CLOSED;
         }
-        if CHANNELS[ci].count < CHANNEL_CAP {
+        if CHANNELS[ci].count < cap {
             let tail = CHANNELS[ci].tail;
             let m = &mut CHANNELS[ci].msgs[tail];
             m.kind = kind;
@@ -690,7 +803,22 @@ unsafe fn sys_send(handle: u64, kind: u8, ptr: u64, len: u64) -> i64 {
             if len > 0 {
                 ptr::copy_nonoverlapping(ptr as *const u8, m.data.as_mut_ptr(), len as usize);
             }
-            CHANNELS[ci].tail = (tail + 1) % CHANNEL_CAP;
+            if attach != 0 {
+                m.attach_present = true;
+                m.attach_kind = attach_kind;
+                m.attach_gate_only = attach_gate_only;
+                m.attach_rights = attach_rights;
+                m.attach_obj = attach_obj;
+                m.attach_parent = attach_parent;
+                if (attach_kind == H_SEND || attach_kind == H_RECV)
+                    && (attach_obj as usize) < MAX_ENDPOINTS
+                {
+                    ENDPOINTS[attach_obj as usize].refs += 1;
+                }
+            } else {
+                m.attach_present = false;
+            }
+            CHANNELS[ci].tail = (tail + 1) % cap;
             CHANNELS[ci].count += 1;
             let w = CHANNELS[ci].receiver_waiter;
             if w != 0 {
@@ -699,12 +827,21 @@ unsafe fn sys_send(handle: u64, kind: u8, ptr: u64, len: u64) -> i64 {
             }
             return len as i64;
         }
+        if !blocking {
+            return ERR_WOULD_BLOCK;
+        }
         CHANNELS[ci].sender_waiter = cur + 1;
         block_current();
     }
 }
 
-unsafe fn sys_recv(handle: u64, out_ptr: u64, out_len: u64, blocking: bool) -> (i64, u64) {
+unsafe fn sys_recv(
+    handle: u64,
+    out_ptr: u64,
+    out_len: u64,
+    attach_out: u64,
+    blocking: bool,
+) -> (i64, u64) {
     let cur = CURRENT;
     let call = if blocking { "recv" } else { "try_recv" };
     let hi = match lookup(cur, handle, H_RECV, R_RECV, call, "receive") {
@@ -718,15 +855,32 @@ unsafe fn sys_recv(handle: u64, out_ptr: u64, out_len: u64, blocking: bool) -> (
     if cap > 0 && !user_range_ok(cur, out_ptr, cap) {
         return (ERR_INVALID, 0);
     }
+    if attach_out != 0 && !user_range_ok(cur, attach_out, 8) {
+        return (ERR_INVALID, 0);
+    }
 
     loop {
         if CHANNELS[ci].count > 0 {
             let head = CHANNELS[ci].head;
             let mlen = CHANNELS[ci].msgs[head].len as usize;
             let mkind = CHANNELS[ci].msgs[head].kind;
+            let has_attach = CHANNELS[ci].msgs[head].attach_present;
+            let akind = CHANNELS[ci].msgs[head].attach_kind;
+            let aonly = CHANNELS[ci].msgs[head].attach_gate_only;
+            let arights = CHANNELS[ci].msgs[head].attach_rights;
+            let aobj = CHANNELS[ci].msgs[head].attach_obj;
+            let aparent = CHANNELS[ci].msgs[head].attach_parent;
+            let ccap = CHANNELS[ci].cap;
             if mlen > cap as usize {
-                CHANNELS[ci].head = (head + 1) % CHANNEL_CAP;
+                CHANNELS[ci].head = (head + 1) % ccap;
                 CHANNELS[ci].count -= 1;
+                if has_attach
+                    && (akind == H_SEND || akind == H_RECV)
+                    && (aobj as usize) < MAX_ENDPOINTS
+                {
+                    ENDPOINTS[aobj as usize].refs =
+                        ENDPOINTS[aobj as usize].refs.saturating_sub(1);
+                }
                 wake_sender(ci);
                 return (ERR_INVALID, 0);
             }
@@ -737,9 +891,30 @@ unsafe fn sys_recv(handle: u64, out_ptr: u64, out_len: u64, blocking: bool) -> (
                     mlen,
                 );
             }
-            CHANNELS[ci].head = (head + 1) % CHANNEL_CAP;
+            let mut attached_val = 0u64;
+            if has_attach {
+                let nh = add_handle(cur, akind, arights, aonly, aobj, aparent);
+                if nh == 0 {
+                    if (akind == H_SEND || akind == H_RECV)
+                        && (aobj as usize) < MAX_ENDPOINTS
+                    {
+                        ENDPOINTS[aobj as usize].refs =
+                            ENDPOINTS[aobj as usize].refs.saturating_sub(1);
+                    }
+                    CHANNELS[ci].head = (head + 1) % ccap;
+                    CHANNELS[ci].count -= 1;
+                    wake_sender(ci);
+                    return (ERR_NO_MEM, 0);
+                }
+                attached_val = nh;
+            }
+            CHANNELS[ci].msgs[head].attach_present = false;
+            CHANNELS[ci].head = (head + 1) % ccap;
             CHANNELS[ci].count -= 1;
             wake_sender(ci);
+            if attach_out != 0 {
+                write_u64(attach_out, attached_val);
+            }
             return (mlen as i64, mkind as u64);
         }
         if CHANNELS[ci].sender_closed {
@@ -766,6 +941,128 @@ unsafe fn sys_mem_alloc() -> i64 {
     va as i64
 }
 
+unsafe fn sys_mem_region_alloc(size: u64) -> i64 {
+    let cur = CURRENT;
+    if size == 0 {
+        return ERR_INVALID;
+    }
+    let pages = (size + 4095) / 4096;
+    if pages > (ANON_STRIDE / 4096) {
+        return ERR_NO_MEM;
+    }
+    let mut slot = None;
+    for i in 0..MAX_REGIONS {
+        if !REGIONS[i].used {
+            slot = Some(i);
+            break;
+        }
+    }
+    let ri = match slot {
+        Some(i) => i,
+        None => return ERR_NO_MEM,
+    };
+    let base = mem::alloc_frames(pages as usize);
+    REGIONS[ri] = Region {
+        used: true,
+        base,
+        pages,
+    };
+    let h = add_handle(
+        cur,
+        H_MEM,
+        R_READ | R_WRITE | R_GRANT | R_MANAGE,
+        false,
+        ri as u64,
+        0,
+    );
+    if h == 0 {
+        REGIONS[ri].used = false;
+        return ERR_NO_MEM;
+    }
+    h as i64
+}
+
+unsafe fn sys_mem_map(handle: u64, offset: u64, len: u64) -> i64 {
+    let cur = CURRENT;
+    let hi = match lookup(cur, handle, H_MEM, R_READ, "mem_map", "read") {
+        Ok(i) => i,
+        Err(e) => return e,
+    };
+    if offset % 4096 != 0 || len == 0 || len % 4096 != 0 {
+        return ERR_INVALID;
+    }
+    let e = DOMAINS[cur].handles[hi];
+    let ri = e.obj as usize;
+    if ri >= MAX_REGIONS || !REGIONS[ri].used {
+        return ERR_BAD_HANDLE;
+    }
+    let reg = REGIONS[ri];
+    let total = match reg.pages.checked_mul(4096) {
+        Some(t) => t,
+        None => return ERR_INVALID,
+    };
+    let end = match offset.checked_add(len) {
+        Some(x) => x,
+        None => return ERR_INVALID,
+    };
+    if end > total {
+        return ERR_INVALID;
+    }
+    let off = DOMAINS[cur].next_anon_off;
+    if off.checked_add(len).map_or(true, |v| v > ANON_STRIDE) {
+        return ERR_NO_MEM;
+    }
+    let va = ANON_BASE + (cur as u64) * ANON_STRIDE + off;
+    let writable = (e.rights & R_WRITE) != 0;
+    let mut i = 0u64;
+    while i < len {
+        mem::map_user_page(DOMAINS[cur].cr3, va + i, reg.base + offset + i, writable);
+        i += 4096;
+    }
+    DOMAINS[cur].next_anon_off = off + len;
+    mem::write_cr3(DOMAINS[cur].cr3);
+    va as i64
+}
+
+unsafe fn sys_mem_unmap(addr: u64, len: u64) -> i64 {
+    let cur = CURRENT;
+    if addr % 4096 != 0 || len == 0 || len % 4096 != 0 {
+        return ERR_INVALID;
+    }
+    let end = match addr.checked_add(len) {
+        Some(x) => x,
+        None => return ERR_INVALID,
+    };
+    if addr < USER_LOW || end > USER_HIGH {
+        return ERR_INVALID;
+    }
+    let mut va = addr;
+    while va < end {
+        mem::unmap_user_page(DOMAINS[cur].cr3, va);
+        va += 4096;
+    }
+    mem::write_cr3(DOMAINS[cur].cr3);
+    0
+}
+
+unsafe fn sys_rights(handle: u64) -> i64 {
+    let cur = CURRENT;
+    match lookup_raw(cur, handle) {
+        Some(i) => DOMAINS[cur].handles[i].rights as i64,
+        None => ERR_BAD_HANDLE,
+    }
+}
+
+unsafe fn sys_close(handle: u64) -> i64 {
+    let cur = CURRENT;
+    let i = match lookup_raw(cur, handle) {
+        Some(i) => i,
+        None => return ERR_BAD_HANDLE,
+    };
+    destroy_handle(cur, i);
+    0
+}
+
 unsafe fn sys_grant(handle: u64, rights: u64, to_domain: u64) -> i64 {
     let cur = CURRENT;
     let hi = match lookup_raw(cur, handle) {
@@ -774,12 +1071,19 @@ unsafe fn sys_grant(handle: u64, rights: u64, to_domain: u64) -> i64 {
     };
     let e = DOMAINS[cur].handles[hi];
     let req = rights as u32;
-    if (e.rights & R_GRANT) == 0 || req == 0 || (req & !e.rights) != 0 {
+    if (e.rights & R_GRANT) == 0 {
         log_deny(cur, "grant", e.kind, "grant");
         return ERR_DENIED;
     }
+    if req == 0 || (req & !e.rights) != 0 {
+        log_deny(cur, "grant", e.kind, "grant");
+        return ERR_RIGHTS_AMPLIFICATION;
+    }
     let target = to_domain as usize;
-    if target >= MAX_DOMAINS || !DOMAINS[target].used || target == cur {
+    if target >= MAX_DOMAINS || !DOMAINS[target].used {
+        return ERR_NO_SUCH_DOMAIN;
+    }
+    if target == cur {
         return ERR_INVALID;
     }
     let is_ep = (e.kind == H_SEND || e.kind == H_RECV) && (e.obj as usize) < MAX_ENDPOINTS;
@@ -830,7 +1134,7 @@ unsafe fn sys_revoke(handle_in_target: u64, target_domain: u64) -> i64 {
     let cur = CURRENT;
     let target = target_domain as usize;
     if target >= MAX_DOMAINS || !DOMAINS[target].used {
-        return ERR_INVALID;
+        return ERR_NO_SUCH_DOMAIN;
     }
     let idx = match lookup_raw(target, handle_in_target) {
         Some(i) => i,
@@ -1018,6 +1322,25 @@ unsafe fn sys_net_rx(h: u64, out_ptr: u64, out_len: u64) -> i64 {
     r as i64
 }
 
+unsafe fn sys_net_mac(h: u64, ptr: u64) -> i64 {
+    let cur = CURRENT;
+    let hi = match lookup(cur, h, H_NET, R_READ, "net_mac", "read") {
+        Ok(i) => i,
+        Err(e) => return e,
+    };
+    let idx = DOMAINS[cur].handles[hi].obj as usize;
+    if !user_range_ok(cur, ptr, 6) {
+        return ERR_INVALID;
+    }
+    let mut mac = [0u8; 6];
+    let r = virtio::net_mac(idx, &mut mac);
+    if r != 0 {
+        return r as i64;
+    }
+    ptr::copy_nonoverlapping(mac.as_ptr(), ptr as *mut u8, 6);
+    0
+}
+
 unsafe fn sys_sleep_ticks(ticks: u64) -> i64 {
     let cur = CURRENT;
     if ticks == 0 {
@@ -1051,11 +1374,19 @@ unsafe fn dispatch(tf: &mut TrapFrame) -> (i64, u64) {
             (0, 0)
         }
         SYS_SPAWN => (sys_spawn(tf.rdi, tf.rsi, tf.rdx, tf.r10, tf.r8, tf.r9), 0),
+        SYS_SPAWN_CAPS => (sys_spawn_caps(tf.rdi, tf.rsi, tf.rdx, tf.r10, tf.r8), 0),
         SYS_WAIT => (sys_wait(tf.rdi), 0),
-        SYS_CHANNEL_CREATE => sys_channel_create(),
-        SYS_SEND => (sys_send(tf.rdi, tf.rsi as u8, tf.rdx, tf.r10), 0),
-        SYS_RECV => sys_recv(tf.rdi, tf.rsi, tf.rdx, true),
-        SYS_TRY_RECV => sys_recv(tf.rdi, tf.rsi, tf.rdx, false),
+        SYS_KILL => (sys_kill(tf.rdi), 0),
+        SYS_CHANNEL_CREATE => sys_channel_create(tf.rdi),
+        SYS_SEND => (sys_send(tf.rdi, tf.rsi as u8, tf.rdx, tf.r10, tf.r8, true), 0),
+        SYS_TRY_SEND => (sys_send(tf.rdi, tf.rsi as u8, tf.rdx, tf.r10, tf.r8, false), 0),
+        SYS_RECV => sys_recv(tf.rdi, tf.rsi, tf.rdx, tf.r10, true),
+        SYS_TRY_RECV => sys_recv(tf.rdi, tf.rsi, tf.rdx, tf.r10, false),
+        SYS_RIGHTS => (sys_rights(tf.rdi), 0),
+        SYS_CLOSE => (sys_close(tf.rdi), 0),
+        SYS_MEM_REGION_ALLOC => (sys_mem_region_alloc(tf.rdi), 0),
+        SYS_MEM_MAP => (sys_mem_map(tf.rdi, tf.rsi, tf.rdx), 0),
+        SYS_MEM_UNMAP => (sys_mem_unmap(tf.rdi, tf.rsi), 0),
         SYS_MEM_ALLOC => (sys_mem_alloc(), 0),
         SYS_POWEROFF => sys_poweroff(),
         SYS_GRANT => (sys_grant(tf.rdi, tf.rsi, tf.rdx), 0),
@@ -1076,6 +1407,7 @@ unsafe fn dispatch(tf: &mut TrapFrame) -> (i64, u64) {
         SYS_BLK_WRITE => (sys_blk_write(tf.rdi, tf.rsi, tf.rdx, tf.r10), 0),
         SYS_NET_TX => (sys_net_tx(tf.rdi, tf.rsi, tf.rdx), 0),
         SYS_NET_RX => (sys_net_rx(tf.rdi, tf.rsi, tf.rdx), 0),
+        SYS_NET_MAC => (sys_net_mac(tf.rdi, tf.rsi), 0),
         SYS_SLEEP_TICKS => (sys_sleep_ticks(tf.rdi), 0),
         _ => (ERR_INVALID, 0),
     }

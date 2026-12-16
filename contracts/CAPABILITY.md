@@ -60,11 +60,14 @@ pub trait CapabilityApi {
     /// handle are revoked too.
     fn revoke(&mut self, handle: Handle, in_domain: DomainId)
         -> Result<(), CapError>;
+    /// Return the rights on a live handle of this domain.
+    fn rights(&self, handle: Handle) -> Result<Rights, CapError>;
 }
 ```
 
-The wave 1 and wave 2 kernel does not have a rights-query syscall. The
-kernel checks rights on each call.
+`rights` returns the rights bit set of a live handle in this domain and
+`BadHandle` for a stale or unknown handle. The kernel also checks rights
+on each call.
 
 ## Rules
 
@@ -101,7 +104,8 @@ kernel checks rights on each call.
 ## Errors
 
 `BadHandle`, `Denied`, `WrongObject`, `RightsAmplification`,
-`NoSuchDomain`.
+`NoSuchDomain`. The kernel returns `ERR_BAD_HANDLE`, `ERR_DENIED`,
+`ERR_WRONG_OBJECT`, `ERR_RIGHTS_AMPLIFICATION` and `ERR_NO_SUCH_DOMAIN`.
 
 ## Gate
 

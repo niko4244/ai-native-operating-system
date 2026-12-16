@@ -408,6 +408,22 @@ pub unsafe fn net_count() -> usize {
     NET_COUNT
 }
 
+pub unsafe fn net_mac(idx: usize, out: &mut [u8; 6]) -> i32 {
+    if idx >= NET_COUNT {
+        return ERR_INVALID as i32;
+    }
+    let nd = &*ptr::addr_of!(NETS[idx]);
+    if !nd.present || nd.io == 0 {
+        return ERR_IO as i32;
+    }
+    let mut i = 0usize;
+    while i < 6 {
+        out[i] = hw::inb(nd.io + 20 + i as u16);
+        i += 1;
+    }
+    0
+}
+
 pub unsafe fn net_tx(idx: usize, frame: &[u8]) -> i32 {
     if idx >= NET_COUNT {
         return ERR_INVALID as i32;

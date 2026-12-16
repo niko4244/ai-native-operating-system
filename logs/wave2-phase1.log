@@ -7,12 +7,42 @@ PASS gate.cap.grant
 PASS gate.cap.revoke
 DENY domain=2 right=receive object=ChannelRecv call=recv
 PASS gate.cap.restrict
+os> gate-run api
+PASS gate.api.rights
+PASS gate.api.rights_bad
+PASS gate.api.mem_map
+PASS gate.api.mem_unmap
+PASS gate.api.mem_rights
+PASS gate.api.close
+PASS gate.api.try_send
+PASS gate.api.capacity
+PASS gate.api.ipc_close
+PASS gate.api.generation
+DENY domain=1 right=grant object=ChannelSend call=grant
+PASS gate.api.amplification
+PASS gate.api.no_such_domain
+DENY domain=1 right=manage object=Console call=revoke
+PASS gate.api.revoke_denied
+PASS gate.api.attach
+PASS gate.api.attach_use
+PASS gate.api.kill
 os> gate-run fs
 PASS gate.fs.write
 PASS gate.fs.cow
 PASS gate.fs.snapshot
 PASS gate.fs.checksum
+PASS gate.fs.repair
+PASS gate.fs.snapshot_after_corrupt
+PASS gate.fs.bad_name
+PASS gate.fs.bad_data
+PASS gate.fs.bad_snapshot
+DENY domain=1 right=read_write object=BlockDevice call=fs_read
+PASS gate.fs.denied
 os> gate-run net
 PASS gate.net.roundtrip
+PASS gate.net.empty
+PASS gate.net.mac
+DENY domain=1 right=write object=NetDevice call=net_tx
+PASS gate.net.deny
 os> gate-run fs-stress
 gate.stress.ready

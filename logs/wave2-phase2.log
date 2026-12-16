@@ -4,4 +4,5 @@ os> gate-run fs-recover
 PASS gate.fs.recover.mount
 PASS gate.fs.recover.data
 PASS gate.fs.recover.verify
+PASS gate.fs.recover.full
 os> poweroff

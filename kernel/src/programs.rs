@@ -11,6 +11,8 @@ pub const FS: &[u8] = include_bytes!("../../build/programs/fs.bin");
 pub const FS_STRESS: &[u8] = include_bytes!("../../build/programs/fs-stress.bin");
 pub const FS_RECOVER: &[u8] = include_bytes!("../../build/programs/fs-recover.bin");
 pub const NET: &[u8] = include_bytes!("../../build/programs/net.bin");
+pub const API: &[u8] = include_bytes!("../../build/programs/api.bin");
+pub const API_PEER: &[u8] = include_bytes!("../../build/programs/api-peer.bin");
 
 pub fn lookup(name: &[u8]) -> Option<&'static [u8]> {
     if name == b"/init" {
@@ -35,6 +37,10 @@ pub fn lookup(name: &[u8]) -> Option<&'static [u8]> {
         Some(FS_RECOVER)
     } else if name == b"/gate/net" {
         Some(NET)
+    } else if name == b"/gate/api" {
+        Some(API)
+    } else if name == b"/peer/api" {
+        Some(API_PEER)
     } else {
         None
     }

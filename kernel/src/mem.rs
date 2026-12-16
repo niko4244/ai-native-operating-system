@@ -111,6 +111,32 @@ pub unsafe fn map_user_page(pml4: u64, va: u64, phys: u64, writable: bool) {
     *pte_ptr(pt, i1) = (phys & PTE_ADDR_MASK) | flags;
 }
 
+pub unsafe fn unmap_user_page(pml4: u64, va: u64) {
+    let i4 = ((va >> 39) & 0x1FF) as usize;
+    let i3 = ((va >> 30) & 0x1FF) as usize;
+    let i2 = ((va >> 21) & 0x1FF) as usize;
+    let i1 = ((va >> 12) & 0x1FF) as usize;
+
+    let e4 = *pte_ptr(pml4, i4);
+    if e4 & PTE_P == 0 {
+        return;
+    }
+    let pdpt = e4 & PTE_ADDR_MASK;
+    let e3 = *pte_ptr(pdpt, i3);
+    if e3 & PTE_P == 0 {
+        return;
+    }
+    let pd = e3 & PTE_ADDR_MASK;
+    let e2 = *pte_ptr(pd, i2);
+    if e2 & PTE_P == 0 || e2 & PTE_PS != 0 {
+        return;
+    }
+    let pt = e2 & PTE_ADDR_MASK;
+    let e1 = pte_ptr(pt, i1);
+    *e1 = 0;
+    core::arch::asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags));
+}
+
 /// Translates a user virtual address. Returns None if unmapped or not a user page.
 pub unsafe fn translate_user(pml4: u64, va: u64) -> Option<u64> {
     let i4 = ((va >> 39) & 0x1FF) as usize;

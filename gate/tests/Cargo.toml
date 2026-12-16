@@ -45,3 +45,11 @@ path = "src/bin/fs-recover.rs"
 [[bin]]
 name = "net"
 path = "src/bin/net.rs"
+
+[[bin]]
+name = "api"
+path = "src/bin/api.rs"
+
+[[bin]]
+name = "api-peer"
+path = "src/bin/api-peer.rs"

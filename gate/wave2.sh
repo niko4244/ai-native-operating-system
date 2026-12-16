@@ -243,6 +243,33 @@ def main():
             return fail_hard("cap: DENY log line", run1.con)
         record(True, "cap: DENY log line")
 
+        seg = run1.run_command("gate-run api", RUN_TIMEOUT)
+        if seg is None:
+            return fail_hard("api: command finishes", run1.con)
+        record(True, "api: command finishes")
+        for pat, label in (
+            (r"PASS gate\.api\.rights", "api: PASS gate.api.rights"),
+            (r"PASS gate\.api\.rights_bad", "api: PASS gate.api.rights_bad"),
+            (r"PASS gate\.api\.mem_map", "api: PASS gate.api.mem_map"),
+            (r"PASS gate\.api\.mem_unmap", "api: PASS gate.api.mem_unmap"),
+            (r"PASS gate\.api\.mem_rights", "api: PASS gate.api.mem_rights"),
+            (r"PASS gate\.api\.close", "api: PASS gate.api.close"),
+            (r"PASS gate\.api\.try_send", "api: PASS gate.api.try_send"),
+            (r"PASS gate\.api\.capacity", "api: PASS gate.api.capacity"),
+            (r"PASS gate\.api\.ipc_close", "api: PASS gate.api.ipc_close"),
+            (r"PASS gate\.api\.generation", "api: PASS gate.api.generation"),
+            (r"PASS gate\.api\.amplification", "api: PASS gate.api.amplification"),
+            (r"PASS gate\.api\.no_such_domain", "api: PASS gate.api.no_such_domain"),
+            (r"PASS gate\.api\.revoke_denied", "api: PASS gate.api.revoke_denied"),
+            (r"PASS gate\.api\.attach", "api: PASS gate.api.attach"),
+            (r"PASS gate\.api\.attach_use", "api: PASS gate.api.attach_use"),
+            (r"PASS gate\.api\.kill", "api: PASS gate.api.kill"),
+        ):
+            ok = line_in(seg, pat)
+            record(ok, label)
+            if not ok:
+                return fail_hard(label, run1.con)
+
         seg = run1.run_command("gate-run fs", RUN_TIMEOUT)
         if seg is None:
             return fail_hard("fs: command finishes", run1.con)
@@ -252,6 +279,12 @@ def main():
             (r"PASS gate\.fs\.cow", "fs: PASS gate.fs.cow"),
             (r"PASS gate\.fs\.snapshot", "fs: PASS gate.fs.snapshot"),
             (r"PASS gate\.fs\.checksum", "fs: PASS gate.fs.checksum"),
+            (r"PASS gate\.fs\.repair", "fs: PASS gate.fs.repair"),
+            (r"PASS gate\.fs\.snapshot_after_corrupt", "fs: PASS gate.fs.snapshot_after_corrupt"),
+            (r"PASS gate\.fs\.bad_name", "fs: PASS gate.fs.bad_name"),
+            (r"PASS gate\.fs\.bad_data", "fs: PASS gate.fs.bad_data"),
+            (r"PASS gate\.fs\.bad_snapshot", "fs: PASS gate.fs.bad_snapshot"),
+            (r"PASS gate\.fs\.denied", "fs: PASS gate.fs.denied"),
         ):
             ok = line_in(seg, pat)
             record(ok, label)
@@ -261,10 +294,16 @@ def main():
         seg = run1.run_command("gate-run net", RUN_TIMEOUT)
         if seg is None:
             return fail_hard("net: command finishes", run1.con)
-        ok = line_in(seg, r"PASS gate\.net\.roundtrip")
-        record(ok, "net: PASS gate.net.roundtrip")
-        if not ok:
-            return fail_hard("net: PASS gate.net.roundtrip", run1.con)
+        for pat, label in (
+            (r"PASS gate\.net\.roundtrip", "net: PASS gate.net.roundtrip"),
+            (r"PASS gate\.net\.empty", "net: PASS gate.net.empty"),
+            (r"PASS gate\.net\.mac", "net: PASS gate.net.mac"),
+            (r"PASS gate\.net\.deny", "net: PASS gate.net.deny"),
+        ):
+            ok = line_in(seg, pat)
+            record(ok, label)
+            if not ok:
+                return fail_hard(label, run1.con)
 
         # Crash stress: start the writer, wait for its marker, then kill QEMU.
         run1.send("gate-run fs-stress")
@@ -306,6 +345,7 @@ def main():
             (r"PASS gate\.fs\.recover\.mount", "recover: PASS gate.fs.recover.mount"),
             (r"PASS gate\.fs\.recover\.data", "recover: PASS gate.fs.recover.data"),
             (r"PASS gate\.fs\.recover\.verify", "recover: PASS gate.fs.recover.verify"),
+            (r"PASS gate\.fs\.recover\.full", "recover: PASS gate.fs.recover.full"),
         ):
             ok = line_in(seg, pat)
             record(ok, label)

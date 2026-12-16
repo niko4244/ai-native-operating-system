@@ -33,6 +33,15 @@ pub const SYS_BLK_WRITE: u64 = 25;
 pub const SYS_NET_TX: u64 = 26;
 pub const SYS_NET_RX: u64 = 27;
 pub const SYS_SLEEP_TICKS: u64 = 28;
+pub const SYS_RIGHTS: u64 = 29;
+pub const SYS_KILL: u64 = 30;
+pub const SYS_TRY_SEND: u64 = 31;
+pub const SYS_CLOSE: u64 = 32;
+pub const SYS_MEM_REGION_ALLOC: u64 = 33;
+pub const SYS_MEM_MAP: u64 = 34;
+pub const SYS_MEM_UNMAP: u64 = 35;
+pub const SYS_SPAWN_CAPS: u64 = 36;
+pub const SYS_NET_MAC: u64 = 37;
 
 // Error codes, returned in rax as two's complement (negative i64).
 pub const ERR_DENIED: i64 = -1;
@@ -46,6 +55,9 @@ pub const ERR_CORRUPT: i64 = -8;
 pub const ERR_NO_FS: i64 = -9;
 pub const ERR_NO_SPACE: i64 = -10;
 pub const ERR_IO: i64 = -11;
+pub const ERR_WRONG_OBJECT: i64 = -12;
+pub const ERR_RIGHTS_AMPLIFICATION: i64 = -13;
+pub const ERR_NO_SUCH_DOMAIN: i64 = -14;
 
 // Rights bits for handles.
 pub const RIGHT_WRITE: u64 = 1;
@@ -145,10 +157,48 @@ pub fn channel_create() -> Result<(u64, u64), i64> {
     }
 }
 
+pub fn channel_create_capacity(cap: usize) -> Result<(u64, u64), i64> {
+    let (r, h2) = unsafe { syscall5(SYS_CHANNEL_CREATE, cap as u64, 0, 0, 0, 0) };
+    if r < 0 {
+        Err(r)
+    } else {
+        Ok((r as u64, h2))
+    }
+}
+
 pub fn send(handle: u64, kind: u8, payload: &[u8]) -> i64 {
     unsafe {
         syscall5(
             SYS_SEND,
+            handle,
+            kind as u64,
+            payload.as_ptr() as u64,
+            payload.len() as u64,
+            0,
+        )
+        .0
+    }
+}
+
+pub fn send_attach(handle: u64, kind: u8, payload: &[u8], attach: u64) -> i64 {
+    unsafe {
+        syscall6(
+            SYS_SEND,
+            handle,
+            kind as u64,
+            payload.as_ptr() as u64,
+            payload.len() as u64,
+            attach,
+            0,
+        )
+        .0
+    }
+}
+
+pub fn try_send(handle: u64, kind: u8, payload: &[u8]) -> i64 {
+    unsafe {
+        syscall5(
+            SYS_TRY_SEND,
             handle,
             kind as u64,
             payload.as_ptr() as u64,
@@ -178,6 +228,42 @@ pub fn try_recv(handle: u64, buf: &mut [u8]) -> Result<(usize, u8), i64> {
     }
 }
 
+pub fn recv_attach(handle: u64, buf: &mut [u8], attached: &mut u64) -> Result<(usize, u8), i64> {
+    let (r, k) = unsafe {
+        syscall5(
+            SYS_RECV,
+            handle,
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            attached as *mut u64 as u64,
+            0,
+        )
+    };
+    if r < 0 {
+        Err(r)
+    } else {
+        Ok((r as usize, k as u8))
+    }
+}
+
+pub fn try_recv_attach(handle: u64, buf: &mut [u8], attached: &mut u64) -> Result<(usize, u8), i64> {
+    let (r, k) = unsafe {
+        syscall5(
+            SYS_TRY_RECV,
+            handle,
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            attached as *mut u64 as u64,
+            0,
+        )
+    };
+    if r < 0 {
+        Err(r)
+    } else {
+        Ok((r as usize, k as u8))
+    }
+}
+
 pub fn mem_alloc() -> Result<u64, i64> {
     let (r, _) = unsafe { syscall5(SYS_MEM_ALLOC, 0, 0, 0, 0, 0) };
     if r < 0 {
@@ -185,6 +271,30 @@ pub fn mem_alloc() -> Result<u64, i64> {
     } else {
         Ok(r as u64)
     }
+}
+
+pub fn mem_region_alloc(size: usize) -> Result<u64, i64> {
+    let (r, _) = unsafe { syscall5(SYS_MEM_REGION_ALLOC, size as u64, 0, 0, 0, 0) };
+    if r < 0 {
+        Err(r)
+    } else {
+        Ok(r as u64)
+    }
+}
+
+pub fn mem_map(region: u64, offset: usize, len: usize) -> Result<u64, i64> {
+    let (r, _) = unsafe {
+        syscall5(SYS_MEM_MAP, region, offset as u64, len as u64, 0, 0)
+    };
+    if r < 0 {
+        Err(r)
+    } else {
+        Ok(r as u64)
+    }
+}
+
+pub fn mem_unmap(addr: u64, len: usize) -> i64 {
+    unsafe { syscall5(SYS_MEM_UNMAP, addr, len as u64, 0, 0, 0).0 }
 }
 
 pub fn poweroff() -> ! {
@@ -320,8 +430,43 @@ pub fn net_rx(handle: u64, out: &mut [u8]) -> Result<usize, i64> {
     }
 }
 
+pub fn net_mac(handle: u64, out: &mut [u8; 6]) -> i64 {
+    unsafe { syscall5(SYS_NET_MAC, handle, out.as_mut_ptr() as u64, 0, 0, 0).0 }
+}
+
 pub fn sleep_ticks(ticks: u64) -> i64 {
     unsafe { syscall5(SYS_SLEEP_TICKS, ticks, 0, 0, 0, 0).0 }
+}
+
+pub fn rights(handle: u64) -> Result<u64, i64> {
+    let (r, _) = unsafe { syscall5(SYS_RIGHTS, handle, 0, 0, 0, 0) };
+    if r < 0 {
+        Err(r)
+    } else {
+        Ok(r as u64)
+    }
+}
+
+pub fn kill(id: u64) -> i64 {
+    unsafe { syscall5(SYS_KILL, id, 0, 0, 0, 0).0 }
+}
+
+pub fn close(handle: u64) -> i64 {
+    unsafe { syscall5(SYS_CLOSE, handle, 0, 0, 0, 0).0 }
+}
+
+pub fn spawn_caps(name: &[u8], arg: u64, caps: &[u64]) -> i64 {
+    unsafe {
+        syscall5(
+            SYS_SPAWN_CAPS,
+            name.as_ptr() as u64,
+            name.len() as u64,
+            arg,
+            caps.as_ptr() as u64,
+            caps.len() as u64,
+        )
+        .0
+    }
 }
 
 pub fn print(s: &str) {

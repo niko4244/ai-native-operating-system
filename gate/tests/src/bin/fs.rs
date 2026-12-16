@@ -98,10 +98,34 @@ pub extern "C" fn _start(_arg: u64) -> ! {
     // Repair the file by writing v2 again; the old snapshot must stay intact.
     if fs_write(BLK, b"file", &V2) != 0 {
         print("FAIL gate.fs.repair\n");
+    } else {
+        print("PASS gate.fs.repair\n");
     }
     match fs_read_snapshot(BLK, snap, b"file", &mut out) {
-        Ok(n) if eq(&out[..n], &V1) => {}
+        Ok(n) if eq(&out[..n], &V1) => print("PASS gate.fs.snapshot_after_corrupt\n"),
         _ => print("FAIL gate.fs.snapshot_after_corrupt\n"),
+    }
+
+    if fs_write(BLK, b"too_long_name_here_xx", &V1) == ERR_INVALID {
+        print("PASS gate.fs.bad_name\n");
+    } else {
+        print("FAIL gate.fs.bad_name\n");
+    }
+    let big = [0x5Au8; 5000];
+    if fs_write(BLK, b"big", &big) == ERR_INVALID {
+        print("PASS gate.fs.bad_data\n");
+    } else {
+        print("FAIL gate.fs.bad_data\n");
+    }
+    match fs_read_snapshot(BLK, snap.wrapping_add(1_000_000), b"file", &mut out) {
+        Err(ERR_NOT_FOUND) => print("PASS gate.fs.bad_snapshot\n"),
+        _ => print("FAIL gate.fs.bad_snapshot\n"),
+    }
+    restrict(BLK, 0);
+    if fs_read(BLK, b"file", &mut out) == Err(ERR_DENIED) {
+        print("PASS gate.fs.denied\n");
+    } else {
+        print("FAIL gate.fs.denied\n");
     }
 
     exit(0);
