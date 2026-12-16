@@ -57,15 +57,100 @@ on Linux.
 
 ## Open items
 
-No wave 1 or wave 2 item requested so far is open. Later waves are not
-started:
+The requested wave 1 and wave 2 checklist items above are complete.
+The following wave 1 and wave 2 gaps remain in the code, contracts and
+gate tests.
+
+### Capability gaps
+
+- Unimplemented `rights()` interface: `CapabilityApi::rights()` has no
+  kernel syscall, no ABI wrapper in `abi/src/lib.rs` and no gate test.
+- No single-handle close syscall. A domain drops rights with `restrict`
+  or closes all handles at exit.
+- Contract error names `WrongObject`, `RightsAmplification` and
+  `NoSuchDomain` are not separate kernel errors. The kernel returns
+  `ERR_DENIED`, `ERR_INVALID` or `ERR_BAD_HANDLE` instead.
+
+### Process and memory gaps
+
+- `ProcessApi::kill` is not implemented as a syscall. The gates stop QEMU
+  directly.
+- `MemoryApi::alloc`, `MemoryApi::map` and `MemoryApi::unmap` are not
+  implemented. The kernel has only `SYS_MEM_ALLOC` (syscall 11), which
+  maps one zeroed read/write page and returns its address.
+- `spawn` accepts at most three cap handles (`spawn3`) and copies them
+  in order. The contract's `caps: &[Handle]` list is not implemented as
+  an arbitrary-length list.
+
+### IPC gaps
+
+- `try_send` is not implemented. `send` always blocks when the queue is
+  full.
+- `close` for one endpoint is not implemented. Handles close only when
+  the domain exits.
+- IPC handle attachment (`send(..., attach)`) is not implemented. A
+  handle cannot travel with a message yet.
+- The kernel send path takes `kind` and payload bytes directly. The
+  contract's 8-byte header (`version == 1`, `flags == 0`) is not sent or
+  checked.
+- `create_channel` takes no capacity argument. Channel capacity is fixed
+  at 16 messages.
+
+### HAL gaps
+
+- There is no separate `hal/` folder. Port I/O and `unsafe` code live in
+  `kernel/src/hw.rs`, `kernel/src/mem.rs`, `kernel/src/virtio.rs`,
+  `kernel/src/asm.rs` and `kernel/src/proc.rs`.
+- Contract 1 rule 4 is not met: `unsafe` is not limited to three places,
+  and the kernel has no `// SAFETY:` comments.
+- The HAL traits are not implemented as Rust traits. Several trait
+  methods are not exposed: `Timer::now_ticks`, `Timer::ticks_per_second`,
+  `Timer::set_next_tick`, `BlockDevice::block_size`,
+  `BlockDevice::block_count` and `NetDevice::mac`.
+
+### File system and block device gaps
+
+- Missing `fs_read_snapshot` test assertion: the second
+  `fs_read_snapshot` call in `gate/tests/src/bin/fs.rs`, after the file
+  is corrupted and repaired, prints `FAIL gate.fs.snapshot_after_corrupt`
+  on a mismatch, but `gate/wave2.sh` never checks that line. The first
+  `fs_read_snapshot` call is checked through `PASS gate.fs.snapshot`.
+  There is no negative test for an invalid snapshot id or a denied
+  BlockDevice handle.
+- `FAIL gate.fs.repair` is also not checked by `gate/wave2.sh`.
+- In phase 1, `gate/wave2.sh` checks `FAIL gate.` lines only in the
+  fs-stress segment, not in the earlier cap, fs and net segments. A test
+  failure that still prints the expected PASS lines can pass the gate.
+- The file system is one global, single-threaded mount. It has no open
+  file handle; FS syscalls take the BlockDevice handle. It has no file
+  delete, rename or directory operations.
+- Fixed file system limits: 8 MiB disk (2048 blocks), 4096-byte blocks,
+  15-byte names, 48 directory entries, 4072 payload bytes per file and
+  8 snapshots.
+- Block flush is only done inside `blk_write`. There is no separate
+  flush syscall or right. `blk_read` and `blk_write` accept only
+  512-byte multiples up to 4096 bytes.
+
+### Network gaps
+
+- Networking is a raw Ethernet frame stub. There is no IP, TCP or ARP.
+- The driver polls `net_rx`; it has no receive interrupt.
+- Hardware support is limited to one block device and up to two
+  virtio-net NICs in legacy mode (`disable-modern=on`).
+- There is no syscall for the NetDevice MAC address.
+
+### Test coverage gaps
+
+- The capability test covers deny, grant, revoke and restrict, but not
+  `rights()`, grant amplification refusal, a revoke without Manage, or
+  handle generation reuse.
+- The net test covers only the happy-path round trip. It does not test
+  denied right use or ring-full behavior.
+- The file system test has no test for a bad name, a full directory,
+  too-large data, or an error from `fs_read_snapshot`.
+
+### Later waves (not started)
+
 - Wave 3: policy file, capability broker and actions (contracts 5 and 6).
 - Wave 5: packages and signed atomic updates (contract 7).
 - Wave 7: parser fuzzing (contract 3).
-
-Known limits of waves 1 and 2:
-- No rights-query syscall (contract 4 interface note).
-- IPC handle attachment is described in contract 3 but has no syscall in
-  the wave 1 and wave 2 kernel.
-- Hardware code is not in a separate `hal/` folder (contract 1 note).
-- Process `kill` is not a syscall; the gates stop QEMU directly.
