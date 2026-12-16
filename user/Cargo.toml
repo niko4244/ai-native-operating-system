@@ -1,0 +1,11 @@
+[package]
+name = "user"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+abi = { path = "../abi" }
+
+[[bin]]
+name = "init"
+path = "src/bin/init.rs"

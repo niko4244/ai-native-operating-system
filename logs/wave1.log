@@ -1,0 +1,11 @@
+OS boot ok
+os> gate-run isolation
+PASS gate.isolation.own
+domain fault: 2 vector=14 error=4 rip=1073741825 rsp=1074790392 cr2=1343225856
+PASS gate.isolation.deny
+os> gate-run ipc
+PASS gate.ipc.recv 10000
+PASS gate.ipc.order
+PASS gate.ipc.no-loss
+PASS gate.ipc.digest 512cf050
+os> poweroff

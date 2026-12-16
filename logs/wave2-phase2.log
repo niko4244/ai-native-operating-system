@@ -1,0 +1,7 @@
+qemu-system-x86_64: warning: hub 0 is not connected to host network
+OS boot ok
+os> gate-run fs-recover
+PASS gate.fs.recover.mount
+PASS gate.fs.recover.data
+PASS gate.fs.recover.verify
+os> poweroff

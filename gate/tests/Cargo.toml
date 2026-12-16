@@ -1,0 +1,47 @@
+[package]
+name = "gate-tests"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+abi = { path = "../../abi" }
+
+[[bin]]
+name = "isolation"
+path = "src/bin/isolation.rs"
+
+[[bin]]
+name = "isolation-peer"
+path = "src/bin/isolation-peer.rs"
+
+[[bin]]
+name = "ipc"
+path = "src/bin/ipc.rs"
+
+[[bin]]
+name = "ipc-peer"
+path = "src/bin/ipc-peer.rs"
+
+[[bin]]
+name = "cap"
+path = "src/bin/cap.rs"
+
+[[bin]]
+name = "cap-peer"
+path = "src/bin/cap-peer.rs"
+
+[[bin]]
+name = "fs"
+path = "src/bin/fs.rs"
+
+[[bin]]
+name = "fs-stress"
+path = "src/bin/fs-stress.rs"
+
+[[bin]]
+name = "fs-recover"
+path = "src/bin/fs-recover.rs"
+
+[[bin]]
+name = "net"
+path = "src/bin/net.rs"

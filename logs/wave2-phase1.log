@@ -1,0 +1,18 @@
+qemu-system-x86_64: warning: hub 0 is not connected to host network
+OS boot ok
+os> gate-run cap
+DENY domain=2 right=send object=ChannelRecv call=send
+PASS gate.cap.deny
+PASS gate.cap.grant
+PASS gate.cap.revoke
+DENY domain=2 right=receive object=ChannelRecv call=recv
+PASS gate.cap.restrict
+os> gate-run fs
+PASS gate.fs.write
+PASS gate.fs.cow
+PASS gate.fs.snapshot
+PASS gate.fs.checksum
+os> gate-run net
+PASS gate.net.roundtrip
+os> gate-run fs-stress
+gate.stress.ready
