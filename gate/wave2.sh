@@ -280,8 +280,7 @@ def main():
         if not alive:
             return 1
 
-        seg = run1.con.text[stress_start:]
-        if line_in(seg, r"FAIL gate\."):
+        if line_in(run1.con.text, r"FAIL gate\."):
             return fail_hard("phase 1: no FAIL gate lines", run1.con)
         if re.search(r"(?i)panic", run1.con.text):
             return fail_hard("phase 1: no panic in log", run1.con)

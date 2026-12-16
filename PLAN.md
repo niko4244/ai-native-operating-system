@@ -26,6 +26,9 @@ on Linux.
       contract headers are marked approved).
 - [x] Workspace scripts run in place (LF line endings, `.gitattributes`).
 - [x] Gate logs stored in the repo under `logs/`.
+- [x] `gate/wave2.sh` phase 1 checks all `FAIL gate.` lines in the
+      phase 1 log, including `FAIL gate.fs.repair` and
+      `FAIL gate.fs.snapshot_after_corrupt`.
 
 ## Build evidence
 
@@ -110,17 +113,8 @@ gate tests.
 
 ### File system and block device gaps
 
-- Missing `fs_read_snapshot` test assertion: the second
-  `fs_read_snapshot` call in `gate/tests/src/bin/fs.rs`, after the file
-  is corrupted and repaired, prints `FAIL gate.fs.snapshot_after_corrupt`
-  on a mismatch, but `gate/wave2.sh` never checks that line. The first
-  `fs_read_snapshot` call is checked through `PASS gate.fs.snapshot`.
-  There is no negative test for an invalid snapshot id or a denied
-  BlockDevice handle.
-- `FAIL gate.fs.repair` is also not checked by `gate/wave2.sh`.
-- In phase 1, `gate/wave2.sh` checks `FAIL gate.` lines only in the
-  fs-stress segment, not in the earlier cap, fs and net segments. A test
-  failure that still prints the expected PASS lines can pass the gate.
+- There is no negative test for `fs_read_snapshot` with an invalid
+  snapshot id or a denied BlockDevice handle.
 - The file system is one global, single-threaded mount. It has no open
   file handle; FS syscalls take the BlockDevice handle. It has no file
   delete, rename or directory operations.
